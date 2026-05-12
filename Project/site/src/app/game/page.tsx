@@ -93,7 +93,7 @@ export default function GamePage() {
         const data = await res.json()
         setCoachMsg(data.message)
       } catch {
-        setCoachMsg('Coach unavailable — check your ANTHROPIC_API_KEY in .env.local.')
+        setCoachMsg('Coach unavailable — please try again.')
       } finally {
         setCoachLoading(false)
       }
