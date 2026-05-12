@@ -1,7 +1,8 @@
 'use client'
 
-import { useReducer, useEffect, useState, useCallback, useMemo } from 'react'
+import { useReducer, useEffect, useState, useCallback, useMemo, useRef } from 'react'
 import Link from 'next/link'
+import { UserButton } from '@clerk/nextjs'
 import {
   GameState,
   ActionType,
@@ -37,10 +38,18 @@ function reducer(state: GameState, action: Action): GameState {
   }
 }
 
+interface Decision {
+  equity: number
+  potOdds: number
+  action: string
+}
+
 export default function GamePage() {
   const [state, dispatch] = useReducer(reducer, initGame())
   const [coachMsg, setCoachMsg] = useState('')
   const [coachLoading, setCoachLoading] = useState(false)
+  const decisions = useRef<Decision[]>([])
+  const handSaved = useRef(false)
 
   // Calculate player equity (memoized to avoid recalculating every render)
   const equity = useMemo(() => {
@@ -92,12 +101,32 @@ export default function GamePage() {
     [state, toCall, potOdds, equity]
   )
 
+  // Save hand to Supabase when it ends
+  useEffect(() => {
+    if (state.phase !== 'showdown' || !state.winner || handSaved.current) return
+    handSaved.current = true
+    const phaseEnded = state.winnerHandName === 'Fold' ? 'fold' : 'showdown'
+    fetch('/api/save-hand', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        result: state.winner === 'player' ? 'win' : state.winner === 'ai' ? 'loss' : 'tie',
+        pot_size: state.pot,
+        player_hand: state.playerHand,
+        community_cards: state.communityCards,
+        phase_ended: phaseEnded,
+        decisions: decisions.current,
+      }),
+    }).catch(() => {})
+  }, [state.phase, state.winner, state.winnerHandName, state.pot, state.playerHand, state.communityCards])
+
   const handleAction = useCallback(
     (action: ActionType, raiseTo?: number) => {
+      decisions.current = [...decisions.current, { equity, potOdds, action }]
       dispatch({ type: 'PLAYER_ACTION', action, raiseTo })
       fetchCoach(action, raiseTo)
     },
-    [fetchCoach]
+    [fetchCoach, equity, potOdds]
   )
 
   const isPlayerTurn = state.activePlayer === 'player' && state.phase !== 'showdown' && state.phase !== 'idle'
@@ -123,6 +152,8 @@ export default function GamePage() {
           <span className="text-white/40">–</span>
           <span className="text-red-400 font-bold">{state.aiWins} AI</span>
           <span className="text-white/30 text-xs uppercase tracking-widest">{phaseLabel[state.phase]}</span>
+          <Link href="/stats" className="text-white/50 hover:text-white transition-colors">Stats</Link>
+          <UserButton />
         </div>
       </header>
 
@@ -202,7 +233,7 @@ export default function GamePage() {
         {/* Idle / Start state */}
         {state.phase === 'idle' && (
           <button
-            onClick={() => { setCoachMsg(''); dispatch({ type: 'NEW_HAND' }) }}
+            onClick={() => { setCoachMsg(''); decisions.current = []; handSaved.current = false; dispatch({ type: 'NEW_HAND' }) }}
             className="w-full py-4 rounded-xl bg-green-700 hover:bg-green-600 font-bold text-lg tracking-wide transition-colors"
           >
             Deal First Hand
@@ -212,7 +243,7 @@ export default function GamePage() {
         {/* Next hand button */}
         {state.phase === 'showdown' && (
           <button
-            onClick={() => { setCoachMsg(''); dispatch({ type: 'NEW_HAND' }) }}
+            onClick={() => { setCoachMsg(''); decisions.current = []; handSaved.current = false; dispatch({ type: 'NEW_HAND' }) }}
             className="w-full py-4 rounded-xl bg-green-700 hover:bg-green-600 font-bold text-lg tracking-wide transition-colors"
           >
             Next Hand →
