@@ -90,10 +90,15 @@ export default function GamePage() {
             aiStack: state.aiStack,
           }),
         })
-        const data = await res.json()
+        const text = await res.text()
+        if (!res.ok) {
+          setCoachMsg(`Coach error ${res.status}: ${text.slice(0, 120)}`)
+          return
+        }
+        const data = JSON.parse(text)
         setCoachMsg(data.message)
-      } catch {
-        setCoachMsg('Coach unavailable — please try again.')
+      } catch (err) {
+        setCoachMsg(`Coach unavailable: ${err instanceof Error ? err.message : String(err)}`)
       } finally {
         setCoachLoading(false)
       }
