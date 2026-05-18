@@ -270,31 +270,71 @@ export function makeAIDecision(state: GameState): { action: ActionType; raiseTo?
   const theirBet = state.playerStreetBet
   const toCall = Math.max(0, theirBet - myBet)
   const breakEven = toCall > 0 ? (toCall / (state.pot + toCall)) * 100 : 0
-  const noise = (Math.random() - 0.5) * 8
-  const adj = Math.max(0, Math.min(99, strength + noise))
+  const adj = Math.max(0, Math.min(99, strength + (Math.random() - 0.5) * 8))
 
+  // Value raise / 3-bet with strong hands
   if (adj > 65) {
-    const betSize = Math.min(Math.floor(state.pot * 0.7), state.aiStack + myBet)
-    const raiseTo = Math.max(theirBet + BIG_BLIND, myBet + Math.floor(state.pot * 0.5))
-    return toCall > 0
-      ? { action: 'raise', raiseTo: Math.min(raiseTo, state.aiStack + myBet) }
-      : { action: 'raise', raiseTo: myBet + Math.max(BIG_BLIND, Math.min(betSize, state.aiStack)) }
+    return { action: 'raise', raiseTo: valueRaise(state, myBet, theirBet, toCall) }
   }
 
+  // Bluff / bluff-raise with weak hands at phase-appropriate frequency
+  const bluffFreq: Record<string, number> = { preflop: 0.05, flop: 0.12, turn: 0.14, river: 0.09 }
+  const isBluff = adj < 38 && Math.random() < (bluffFreq[state.phase] ?? 0)
+  if (isBluff) {
+    if (toCall === 0) return { action: 'raise', raiseTo: bluffBet(state, myBet) }
+    if (Math.random() < 0.35) return { action: 'raise', raiseTo: bluffBet(state, myBet, theirBet) }
+  }
+
+  // Medium hand: call/check
   if (adj > breakEven + 5) {
     return toCall === 0 ? { action: 'check' } : { action: 'call' }
   }
 
   if (toCall === 0) return { action: 'check' }
-  if (Math.random() < 0.12) return { action: 'call' } // occasional bluff-catch
+  if (Math.random() < 0.12) return { action: 'call' } // bluff-catch
   return { action: 'fold' }
+}
+
+function valueRaise(state: GameState, myBet: number, theirBet: number, toCall: number): number {
+  if (toCall > 0) {
+    // 3-bet: 2.5x their raise or 85% of the pot after calling — whichever is larger
+    const potAfterCall = state.pot + toCall
+    const target = Math.max(Math.floor(theirBet * 2.5), Math.floor(potAfterCall * 0.85))
+    return Math.min(target, state.aiStack + myBet)
+  }
+  // First to act: 70% pot bet
+  const bet = Math.max(BIG_BLIND * 2, Math.floor(state.pot * 0.7))
+  return Math.min(myBet + bet, state.aiStack + myBet)
+}
+
+function bluffBet(state: GameState, myBet: number, theirBet?: number): number {
+  if (theirBet !== undefined) {
+    // Bluff-raise: 2.2x their bet
+    return Math.min(Math.floor(theirBet * 2.2), state.aiStack + myBet)
+  }
+  // Bluff first bet: 55% pot
+  const bet = Math.max(BIG_BLIND * 2, Math.floor(state.pot * 0.55))
+  return Math.min(myBet + bet, state.aiStack + myBet)
 }
 
 function getAIHandStrength(aiHand: Card[], communityCards: Card[]): number {
   if (communityCards.length === 0) return preflopStrength(aiHand)
   try {
     const solved = Hand.solve([...aiHand, ...communityCards])
-    return ((solved.rank - 1) / 8) * 80 + Math.random() * 20
+    // Approximate win-rate by hand rank vs a random opponent hand
+    const BASE: Record<number, number> = {
+      1: 28,  // high card
+      2: 55,  // pair
+      3: 68,  // two pair
+      4: 72,  // three of a kind
+      5: 79,  // straight
+      6: 83,  // flush
+      7: 91,  // full house
+      8: 95,  // four of a kind
+      9: 99,  // straight flush
+    }
+    const base = BASE[solved.rank] ?? 50
+    return Math.max(0, Math.min(99, base + (Math.random() - 0.5) * 16))
   } catch {
     return 50
   }

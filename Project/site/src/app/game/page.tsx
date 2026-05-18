@@ -1,6 +1,6 @@
 'use client'
 
-import { useReducer, useEffect, useState, useCallback, useMemo, useRef } from 'react'
+import { useReducer, useEffect, useCallback, useMemo, useRef } from 'react'
 import Link from 'next/link'
 import { UserButton } from '@clerk/nextjs'
 import {
@@ -15,8 +15,7 @@ import {
 import { calculateEquity, calcPotOdds } from '@/lib/poker/odds'
 import { Card } from '@/components/poker/Card'
 import { StatsPanel } from '@/components/poker/StatsPanel'
-import { CoachPanel } from '@/components/poker/CoachPanel'
-import { BettingControls } from '@/components/poker/BettingControls'
+import { QuizCard } from '@/components/poker/QuizCard'
 
 type Action =
   | { type: 'NEW_HAND' }
@@ -46,8 +45,6 @@ interface Decision {
 
 export default function GamePage() {
   const [state, dispatch] = useReducer(reducer, initGame())
-  const [coachMsg, setCoachMsg] = useState('')
-  const [coachLoading, setCoachLoading] = useState(false)
   const decisions = useRef<Decision[]>([])
   const handSaved = useRef(false)
 
@@ -67,44 +64,6 @@ export default function GamePage() {
     const timer = setTimeout(() => dispatch({ type: 'AI_MOVE' }), 1000)
     return () => clearTimeout(timer)
   }, [state.activePlayer, state.phase])
-
-  const fetchCoach = useCallback(
-    async (action: ActionType, raiseTo?: number) => {
-      setCoachLoading(true)
-      setCoachMsg('')
-      try {
-        const res = await fetch('/api/coach', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            phase: state.phase,
-            playerHand: state.playerHand,
-            communityCards: state.communityCards,
-            action,
-            raiseAmount: raiseTo,
-            pot: state.pot,
-            toCall,
-            potOdds: potOdds.toFixed(1),
-            equity: equity.toFixed(1),
-            playerStack: state.playerStack,
-            aiStack: state.aiStack,
-          }),
-        })
-        const text = await res.text()
-        if (!res.ok) {
-          setCoachMsg(`Coach error ${res.status}: ${text.slice(0, 120)}`)
-          return
-        }
-        const data = JSON.parse(text)
-        setCoachMsg(data.message)
-      } catch (err) {
-        setCoachMsg(`Coach unavailable: ${err instanceof Error ? err.message : String(err)}`)
-      } finally {
-        setCoachLoading(false)
-      }
-    },
-    [state, toCall, potOdds, equity]
-  )
 
   // Save hand to Supabase when it ends
   useEffect(() => {
@@ -129,9 +88,8 @@ export default function GamePage() {
     (action: ActionType, raiseTo?: number) => {
       decisions.current = [...decisions.current, { equity, potOdds, action }]
       dispatch({ type: 'PLAYER_ACTION', action, raiseTo })
-      fetchCoach(action, raiseTo)
     },
-    [fetchCoach, equity, potOdds]
+    [equity, potOdds]
   )
 
   const isPlayerTurn = state.activePlayer === 'player' && state.phase !== 'showdown' && state.phase !== 'idle'
@@ -238,7 +196,7 @@ export default function GamePage() {
         {/* Idle / Start state */}
         {state.phase === 'idle' && (
           <button
-            onClick={() => { setCoachMsg(''); decisions.current = []; handSaved.current = false; dispatch({ type: 'NEW_HAND' }) }}
+            onClick={() => { decisions.current = []; handSaved.current = false; dispatch({ type: 'NEW_HAND' }) }}
             className="w-full py-4 rounded-xl bg-green-700 hover:bg-green-600 font-bold text-lg tracking-wide transition-colors"
           >
             Deal First Hand
@@ -248,7 +206,7 @@ export default function GamePage() {
         {/* Next hand button */}
         {state.phase === 'showdown' && (
           <button
-            onClick={() => { setCoachMsg(''); decisions.current = []; handSaved.current = false; dispatch({ type: 'NEW_HAND' }) }}
+            onClick={() => { decisions.current = []; handSaved.current = false; dispatch({ type: 'NEW_HAND' }) }}
             className="w-full py-4 rounded-xl bg-green-700 hover:bg-green-600 font-bold text-lg tracking-wide transition-colors"
           >
             Next Hand →
@@ -268,25 +226,24 @@ export default function GamePage() {
           />
         )}
 
-        {/* Betting controls */}
+        {/* Quiz card — shown on player's turn, resets between decisions */}
         {isPlayerTurn && (
-          <BettingControls
+          <QuizCard
+            key={`${state.phase}-${state.streetHistory.length}`}
             canCheck={canCheck}
             toCall={toCall}
             playerStack={state.playerStack}
             pot={state.pot}
             currentMaxBet={Math.max(state.playerStreetBet, state.aiStreetBet)}
-            onFold={() => handleAction('fold')}
-            onCheck={() => handleAction('check')}
-            onCall={() => handleAction('call')}
-            onRaise={(rt) => handleAction('raise', rt)}
-            disabled={false}
+            equity={equity}
+            potOdds={potOdds}
+            numCommunityCards={state.communityCards.length}
+            phase={state.phase}
+            streetRaiseCount={state.streetHistory.filter(r => r.action === 'raise').length}
+            playerHand={state.playerHand}
+            communityCards={state.communityCards}
+            onAction={handleAction}
           />
-        )}
-
-        {/* Coach */}
-        {state.phase !== 'idle' && (
-          <CoachPanel message={coachMsg} loading={coachLoading} />
         )}
       </main>
     </div>
